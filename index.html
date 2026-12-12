@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Ahmad Khan's student portfolio and game development project, Zombie Escape.">
+  <meta name="description" content="Ahmad Khan's student portfolio, with the game project Zombie Escape and the Data Detectives data analysis project.">
   <title>Ahmad Khan | Portfolio</title>
   <style>
     :root {
@@ -66,6 +66,11 @@
     .note { color: var(--muted); font-size: .9rem; margin-top: 16px; }
     .about-card { padding: 24px 26px; }
     .about-card p { color: var(--muted); margin: 0; }
+    .dd-list { display: grid; gap: 12px; margin-top: 22px; }
+    .dd-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: #0d1926; }
+    .dd-row strong { display: block; }
+    .dd-row .m { color: var(--muted); font-size: .9rem; }
+    .dd-row.soon { opacity: .6; }
     footer { border-top: 1px solid #ffffff12; color: var(--muted); padding: 25px 0 35px; font-size: .9rem; }
     @media (max-width: 600px) {
       nav { align-items: flex-start; flex-direction: column; }
@@ -84,6 +89,7 @@
         <div>
           <a href="#about">About</a>
           <a href="#projects">Projects</a>
+          <a href="#data-detectives">Data Detectives</a>
           <a href="#contact">Links</a>
         </div>
       </nav>
@@ -159,12 +165,39 @@
         </article>
       </section>
 
+      <section id="data-detectives">
+        <div class="section-kicker">Coursework</div>
+        <h2>Data Detectives Project</h2>
+        <article class="card">
+          <div class="project-body">
+            <p>
+              Data Detectives is a data analysis course project. Each assignment has a
+              browser-based tool for exploring, cleaning and summarising a dataset.
+              Supporting files for every assignment are kept in one Google Drive folder.
+            </p>
+            <div class="project-links">
+              <a class="btn primary" href="https://drive.google.com/drive/folders/1Y4-geBIAw79BIrKV6-Km7WQS-GT4BRen?usp=drive_link" target="_blank" rel="noopener noreferrer">📁 Data Detectives Drive Folder</a>
+            </div>
+            <div class="dd-list">
+              <div class="dd-row">
+                <div>
+                  <strong>Assignment 1: Allocation Report</strong>
+                  <span class="m">Upload a CSV, clean it, calculate statistics, find outliers, and export a cleaned file with a change log.</span>
+                </div>
+                <a class="btn primary" href="./data-detectives/assignment-1-allocation-report.html">Open Tool</a>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
       <section id="contact">
         <div class="section-kicker">Find the project</div>
         <h2>Project Links</h2>
         <div class="actions">
           <a class="btn primary" href="https://abdaliahmadkhan0-ux.github.io/" target="_blank" rel="noopener noreferrer">Portfolio Home</a>
           <a class="btn" href="https://docs.google.com/document/d/1S2ZpKWxIhslmGf-LpKL8EPWQ8eIUp0KRM1-OF6mWP8s/edit?usp=drivesdk" target="_blank" rel="noopener noreferrer">Game Documentation</a>
+          <a class="btn" href="https://drive.google.com/drive/folders/1Y4-geBIAw79BIrKV6-Km7WQS-GT4BRen?usp=drive_link" target="_blank" rel="noopener noreferrer">Data Detectives Drive Folder</a>
         </div>
       </section>
     </div>
