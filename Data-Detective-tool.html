@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Resource Allocation Report Tool</title>
+<meta name="claude:search" content="A browser tool for profiling, cleaning and reporting on a resource allocation CSV. Upload a file to see row counts and suggested types, search and filter, detect duplicates and missing values, compute descriptive statistics, find 1.5×IQR outliers, and export a cleaned CSV with a change log.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#1f2430;--mut:#667085;--bd:#d9dde5;--card:#f5f6f9;--ac:#2f5bd8;--bad:#c0392b;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16181d;--fg:#e6e8ee;--mut:#9aa1b0;--bd:#2d323d;--card:#1f232b;--ac:#7aa2ff;--bad:#ff7b6b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#16181d;--fg:#e6e8ee;--mut:#9aa1b0;--bd:#2d323d;--card:#1f232b;--ac:#7aa2ff;--bad:#ff7b6b;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:14px 16px;border-bottom:1px solid var(--bd)}h1{font-size:18px;margin:0 0 8px}h2{font-size:15px;margin:18px 0 8px}
+main{padding:12px 16px 40px;max-width:1200px;margin:auto}
+button,select,input{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+nav{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0}nav button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.pn{display:none}.pn.on{display:block}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}.card b{display:block;font-size:20px}.card span{color:var(--mut);font-size:12px}
+.sc{overflow-x:auto;border:1px solid var(--bd);border-radius:8px;max-width:100%}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--bd);padding:5px 8px;text-align:left;vertical-align:top}
+th{background:var(--card);position:sticky;top:0;white-space:nowrap}th.s{cursor:pointer}
+td.t{white-space:pre-wrap;word-break:break-word;min-width:90px;max-width:460px}td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.bad{color:var(--bad)}.mut{color:var(--mut)}.bad{color:var(--bad)}
+canvas{display:block;width:100%}textarea{width:100%;height:120px;font:12px monospace;background:var(--card);color:var(--fg);border:1px solid var(--bd)}
+</style></head><body>
+<header><h1>Resource Allocation Report Tool</h1>
+<div class="row"><input type="file" id="f" accept=".csv,text/csv"><button onclick="sample()">Load demo data</button><span id="msg" class="mut"></span></div></header>
+<main>
+<nav id="nav"></nav>
+<section class="pn" id="p0"></section>
+<section class="pn" id="p1"></section>
+<section class="pn" id="p2"></section>
+<section class="pn" id="p3"></section>
+<section class="pn" id="p4"></section>
+<section class="pn" id="p5"></section>
+<section class="pn" id="p6"></section>
+</main>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MISS=/^(|na|n\/a|null|none|nan|nil|-|--|\?|undefined)$/i,NEG=/qty|quantity|amount|cost|hours|budget|units|count|alloc|capacity|price|days|fte/i;
+const isMiss=v=>MISS.test(String(v).trim()),num=v=>{const t=String(v).trim().replace(/[,$€£%\s]/g,'');return t===''?NaN:Number(t)};
+const isDate=x=>/^\d{4}-\d{1,2}-\d{1,2}|^\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}/.test(x)&&!isNaN(Date.parse(x));
+const isBool=x=>/^(true|false|yes|no|y|n|0|1)$/i.test(x),isNumT=t=>t==='integer'||t==='decimal';
+const fmt=x=>typeof x==='number'?x.toLocaleString(undefined,{maximumFractionDigits:4}):x;
+const TABS=['1 Upload & types','2 Search & filter','3 Quality & cleaning','4 Statistics','5 Charts & outliers','6 Export','Report'];
+let S=null,T={q:'',col:-1,op:'contains',val:'',sort:-1,dir:1,page:0},O={col:-1},PV=null;
+// ---------- math ----------
+const sum=a=>a.reduce((x,y)=>x+y,0),mean=a=>sum(a)/a.length,srt=a=>a.slice().sort((x,y)=>x-y);
+const qt=(s,p)=>{const pos=(s.length-1)*p,lo=Math.floor(pos),hi=Math.ceil(pos);return s[lo]+(pos-lo)*(s[hi]-s[lo])};
+const median=a=>qt(srt(a),.5);
+function mode(a){const m=new Map();a.forEach(x=>m.set(x,(m.get(x)||0)+1));let mx=0;m.forEach(c=>mx=Math.max(mx,c));if(mx<2)return 'none (all unique)';return [...m].filter(e=>e[1]===mx).map(e=>e[0]).sort((x,y)=>x-y).map(fmt).join(', ')+' (×'+mx+')'}
+function stats(a){if(!a.length)return null;const s=srt(a),m=mean(a);return{Count:a.length,Total:sum(a),Mean:m,Median:qt(s,.5),Mode:mode(a),Min:s[0],Max:s[s.length-1],Range:s[s.length-1]-s[0],'Std dev (population)':Math.sqrt(sum(a.map(x=>(x-m)**2))/a.length)}}
+const nums=(c,rows)=>(rows||S.rows).map(r=>num(r.v[c])).filter(Number.isFinite);
+function fences(a){const s=srt(a),q1=qt(s,.25),q3=qt(s,.75),i=q3-q1;return{q1,q3,iqr:i,lo:q1-1.5*i,hi:q3+1.5*i}}
+// ---------- csv ----------
+function parseCSV(t){const R=[];let r=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];
+if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+else if(c=='"')q=true;else if(c==','){r.push(f);f=''}else if(c=='\n'||c=='\r'){if(c=='\r'&&t[i+1]=='\n')i++;r.push(f);R.push(r);r=[];f=''}else f+=c}
+if(f!==''||r.length){r.push(f);R.push(r)}return R}
+const cq=v=>{v=String(v);return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const toCSV=(h,rows)=>[h,...rows].map(r=>r.map(cq).join(',')).join('\r\n');
+function detectType(vals){const v=vals.filter(x=>!isMiss(x)).map(x=>String(x).trim());if(!v.length)return'text';const f=fn=>v.filter(fn).length/v.length;
+if(f(x=>/^-?\d+$/.test(x.replace(/,/g,'')))>=.8)return'integer';if(f(x=>Number.isFinite(num(x)))>=.8)return'decimal';
+if(f(isDate)>=.8)return'date';if(f(isBool)>=.8)return'boolean';return'text'}
+function load(text,name){let rows=parseCSV(text.replace(/^\uFEFF/,'')).filter(r=>r.some(c=>c!==''));if(rows.length<1){msg('Empty file');return}
+const headers=rows.shift().map(h=>h.trim()),n=headers.length;rows=rows.map(r=>{r=r.slice(0,n);while(r.length<n)r.push('');return r});
+S={name,headers,orig:rows.map(r=>r.slice()),rows:[],log:[],types:headers.map((h,i)=>detectType(rows.map(r=>r[i]))),idCol:headers.findIndex(h=>/(^id$|_id$|\bid$|^id[_ ]|identifier)/i.test(h))};
+resetRows();T={q:'',col:-1,op:'contains',val:'',sort:-1,dir:1,page:0};O.col=-1;PV=null;msg('Loaded '+name);render()}
+function resetRows(){S.rows=S.orig.map((v,i)=>({k:i+1,v:v.slice()}));S.log=[]}
+function msg(t){$('#msg').textContent=t}
+$('#f').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>load(r.result,f.name);r.readAsText(f)});
+function sample(){const R=['Allocation_ID,Project,Resource,Department,Hours_Allocated,Cost,Start_Date,Description,Notes'];const P=['Atlas','Beacon','Cedar','Delta'],D=['Eng','Ops','Design'];
+for(let i=1;i<=40;i++)R.push(`A${100+i},${P[i%4]},Resource ${i%9+1},${D[i%3]},${20+(i*7)%35},${1000+(i*137)%900},2026-0${1+i%9}-1${i%9},"Sprint work, phase ${i%3+1}",${i%7?'':'Needs review'}`);
+R.splice(6,0,R[5]);R[10]=R[10].replace(/^A108/,'A107');R[12]=R[12].replace(/,\d+,(\d+),/,',,$1,');R[15]=R[15].replace(/,\d+,(\d+),/,',abc,$1,');R[20]=R[20].replace(/,\d+,(\d+),/,',400,$1,');R[25]=R[25].replace(/,(\d+),2026/,',-50,2026');load(R.join('\n'),'demo_allocations.csv')}
+// ---------- quality ----------
+function bad(i,v,types){if(isMiss(v))return null;const t=(types||S.types)[i],s=String(v).trim();
+if(t==='integer'&&!/^-?\d+$/.test(s.replace(/,/g,'')))return'not an integer';if(t==='decimal'&&!Number.isFinite(num(s)))return'not a number';
+if(t==='date'&&!isDate(s))return'invalid date';if(t==='boolean'&&!isBool(s))return'not boolean';
+if(isNumT(t)&&NEG.test(S.headers[i])&&num(s)<0)return'negative value';return null}
+const rkey=r=>r.v.map(x=>x.trim()).join('\u0001');
+function issues(){const I={missing:[],invalid:[],dups:[],conf:[]};
+S.rows.forEach(r=>r.v.forEach((v,c)=>{if(isMiss(v))I.missing.push({k:r.k,c,v});else{const b=bad(c,v);if(b)I.invalid.push({k:r.k,c,v,why:b})}}));
+const seen=new Map();S.rows.forEach(r=>{const key=rkey(r);if(seen.has(key))I.dups.push({k:r.k,of:seen.get(key)});else seen.set(key,r.k)});
+if(S.idCol>=0){const g=new Map();S.rows.forEach(r=>{const id=r.v[S.idCol].trim();if(isMiss(id))return;if(!g.has(id))g.set(id,[]);g.get(id).push(r)});
+g.forEach((rs,id)=>{if(new Set(rs.map(rkey)).size>1)I.conf.push({id,rows:rs.map(r=>r.k)})})}return I}
+function plan(R){const rows=S.rows.map(r=>({k:r.k,v:r.v.slice()})),ch=[];let out=rows;
+const set=(r,c,nv,m,why)=>{if(r.v[c]!==nv){ch.push({k:r.k,col:S.headers[c],old:r.v[c],nw:nv,method:m,reason:why});r.v[c]=nv}};
+const rem=(r,why,m)=>ch.push({k:r.k,col:'(entire row)',old:r.v.join(' | '),nw:'(row removed)',method:m,reason:why});
+if(R.trim)out.forEach(r=>r.v.forEach((v,c)=>set(r,c,v.trim(),'Trim whitespace','Leading or trailing spaces')));
+if(R.std)out.forEach(r=>r.v.forEach((v,c)=>{if(v!==''&&isMiss(v))set(r,c,'','Standardise missing','Placeholder "'+v+'" treated as blank')}));
+if(R.inv)out.forEach(r=>r.v.forEach((v,c)=>{const b=bad(c,v);if(b)set(r,c,'','Blank invalid value',b)}));
+if(R.dup){const seen=new Map();out=out.filter(r=>{const key=rkey(r);if(seen.has(key)){rem(r,'Exact duplicate of row '+seen.get(key),'Remove duplicate (keep first)');return false}seen.set(key,r.k);return true})}
+if(R.conf&&R.conf!=='none'&&S.idCol>=0){const g=new Map(),drop=new Set();out.forEach(r=>{const id=r.v[S.idCol].trim();if(id==='')return;if(!g.has(id))g.set(id,[]);g.get(id).push(r)});
+g.forEach(rs=>{if(rs.length>1){const keep=R.conf==='first'?rs[0]:rs[rs.length-1];rs.forEach(r=>{if(r!==keep){drop.add(r);rem(r,'ID '+r.v[S.idCol]+' conflicts with row '+keep.k,'Resolve conflicting ID (keep '+R.conf+')')}})}});out=out.filter(r=>!drop.has(r))}
+if(R.fill&&R.fill!=='none')S.headers.forEach((h,c)=>{if(!isNumT(S.types[c])||c===S.idCol)return;const a=nums(c,out);if(!a.length)return;
+const val=R.fill==='median'?median(a):R.fill==='mean'?mean(a):0,nv=String(S.types[c]==='integer'?Math.round(val):+val.toFixed(4));
+out.forEach(r=>{if(isMiss(r.v[c]))set(r,c,nv,'Fill missing ('+R.fill+')','Missing value replaced by column '+R.fill)})});
+return{rows:out,ch}}
+const rules=()=>({trim:$('#r-trim').checked,std:$('#r-std').checked,inv:$('#r-inv').checked,dup:$('#r-dup').checked,conf:$('#r-conf').value,fill:$('#r-fill').value});
+function logAdd(ch){ch.forEach(c=>S.log.push({id:S.log.length+1,...c}))}
+function preview(){const p=plan(rules());PV=p;const by={};p.ch.forEach(c=>by[c.method]=(by[c.method]||0)+1);
+let h=`<p><b>${p.ch.length}</b> change(s) would be made. Rows: ${S.rows.length} → <b>${p.rows.length}</b>.</p>`;
+h+='<table><tr><th>Method</th><th>Changes</th></tr>'+Object.entries(by).map(([m,n])=>`<tr><td>${esc(m)}</td><td>${n}</td></tr>`).join('')+'</table>';
+const nc=S.headers.map((h,i)=>i).filter(i=>isNumT(S.types[i]));
+if(nc.length)h+='<h2>Recalculated results (before → after)</h2><div class="sc"><table><tr><th>Column</th><th>Count</th><th>Total</th><th>Mean</th><th>Median</th></tr>'+nc.map(c=>{const a=stats(nums(c)),b=stats(nums(c,p.rows));const f=k=>a&&b?fmt(a[k])+' → '+fmt(b[k]):'–';return`<tr><td>${esc(S.headers[c])}</td><td>${f('Count')}</td><td>${f('Total')}</td><td>${f('Mean')}</td><td>${f('Median')}</td></tr>`}).join('')+'</table></div>';
+h+='<h2>Change preview (first 100)</h2>'+logTable(p.ch.slice(0,100).map((c,i)=>({id:i+1,...c})));$('#pv').innerHTML=h}
+function applyRules(){const p=PV||plan(rules());if(!p.ch.length){msg('Nothing to change');return}S.rows=p.rows;logAdd(p.ch);PV=null;msg(p.ch.length+' change(s) applied');render()}
+function editCell(k,c,nv){const r=S.rows.find(r=>r.k===k);if(!r||r.v[c]===nv)return false;logAdd([{k,col:S.headers[c],old:r.v[c],nw:nv,method:'Manual edit',reason:($('#reason')?$('#reason').value:'')||'Manual correction'}]);r.v[c]=nv;return true}
+document.addEventListener('focusout',e=>{const td=e.target.closest&&e.target.closest('td[data-k]');if(!td)return;if(editCell(+td.dataset.k,+td.dataset.c,td.textContent)){renderOverview();renderQuality(true);renderStats();renderOut();renderExport();renderReport()}});
+// ---------- views ----------
+function logTable(L){if(!L.length)return'<p class="mut">No changes.</p>';return'<div class="sc"><table><tr><th>#</th><th>Row</th><th>Column</th><th>Original</th><th>New</th><th>Method</th><th>Reason</th></tr>'+L.map(c=>`<tr><td>${c.id}</td><td>${c.k}</td><td>${esc(c.col)}</td><td class="t">${esc(c.old)}</td><td class="t">${esc(c.nw)}</td><td>${esc(c.method)}</td><td class="t">${esc(c.reason)}</td></tr>`).join('')+'</table></div>'}
+function empty(i){if(S)return false;$('#p'+i).innerHTML='<p class="mut">Upload a CSV (or load the demo data) to begin.</p>';return true}
+function renderOverview(){if(empty(0))return;const nm=S.headers.map((h,i)=>S.rows.filter(r=>isMiss(r.v[i])).length);
+$('#p0').innerHTML=`<div class="cards"><div class="card"><b>${S.orig.length}</b><span>rows in original file</span></div><div class="card"><b>${S.rows.length}</b><span>rows in working copy</span></div><div class="card"><b>${S.headers.length}</b><span>columns</span></div><div class="card"><b>${S.log.length}</b><span>logged changes</span></div></div>
+<h2>Columns and suggested data types</h2><p class="mut">File: ${esc(S.name)}. Types are suggested from the data (≥80% of non-missing values must match); change any of them if needed.</p>
+<div class="sc"><table><tr><th>#</th><th>Column</th><th>Suggested type</th><th>Missing</th><th>Example</th></tr>${S.headers.map((h,i)=>`<tr><td>${i+1}</td><td>${esc(h)}</td><td><select data-t="${i}">${['integer','decimal','date','boolean','text'].map(t=>`<option${t===S.types[i]?' selected':''}>${t}</option>`).join('')}</select></td><td>${nm[i]}</td><td class="t">${esc((S.rows.find(r=>!isMiss(r.v[i]))||{v:[]}).v[i]||'')}</td></tr>`).join('')}</table></div>
+<h2>Preview (first 10 rows)</h2>${tbl(S.rows.slice(0,10),false)}`;
+document.querySelectorAll('[data-t]').forEach(s=>s.onchange=()=>{S.types[+s.dataset.t]=s.value;render()})}
+function tbl(rows,edit,sortable){return'<div class="sc"><table id="'+(sortable?'tb':'')+'"><thead><tr><th>#</th>'+S.headers.map((h,i)=>`<th${sortable?' class="s"':''} data-c="${i}">${esc(h)}${T.sort===i?(T.dir>0?' ▲':' ▼'):''}</th>`).join('')+'</tr></thead><tbody>'+rows.map(r=>`<tr><td class="mut">${r.k}</td>${r.v.map((v,c)=>`<td class="t${isNumT(S.types[c])?' n':''}${bad(c,v)?' bad':''}"${edit?` contenteditable="plaintext-only" data-k="${r.k}" data-c="${c}"`:''}>${esc(v)}</td>`).join('')}</tr>`).join('')+'</tbody></table></div>'}
+function test(v,op,val){if(op==='missing')return isMiss(v);const a=String(v).trim(),b=val.trim(),na=num(a),nb=num(b),both=Number.isFinite(na)&&Number.isFinite(nb),x=both?na:a.toLowerCase(),y=both?nb:b.toLowerCase();
+switch(op){case'contains':return a.toLowerCase().includes(b.toLowerCase());case'eq':return x===y;case'ne':return x!==y;case'gt':return x>y;case'lt':return x<y;case'ge':return x>=y;case'le':return x<=y}}
+function view(){let rows=S.rows.slice();if(T.q)rows=rows.filter(r=>r.v.some(x=>x.toLowerCase().includes(T.q.toLowerCase())));
+if(T.col>=0&&(T.op==='missing'||T.val!==''))rows=rows.filter(r=>test(r.v[T.col],T.op,T.val));
+if(T.sort>=0){const c=T.sort,t=S.types[c],key=v=>isNumT(t)?num(v):t==='date'?Date.parse(v):v.toLowerCase();
+rows.sort((a,b)=>{const x=a.v[c],y=b.v[c],mx=isMiss(x),my=isMiss(y);if(mx||my)return mx-my;const kx=key(x),ky=key(y);return(kx>ky?1:kx<ky?-1:0)*T.dir})}return rows}
+function renderTable(){if(empty(1))return;const rows=view(),pg=100,np=Math.max(1,Math.ceil(rows.length/pg));T.page=Math.min(T.page,np-1);
+$('#p1').innerHTML=`<div class="row"><input id="q" placeholder="Search all fields" value="${esc(T.q)}" style="min-width:220px"><select id="fc"><option value="-1">Filter column…</option>${S.headers.map((h,i)=>`<option value="${i}"${T.col===i?' selected':''}>${esc(h)}</option>`).join('')}</select>
+<select id="fo">${[['contains','contains'],['eq','equals'],['ne','not equal'],['gt','>'],['lt','<'],['ge','≥'],['le','≤'],['missing','is missing']].map(o=>`<option value="${o[0]}"${T.op===o[0]?' selected':''}>${o[1]}</option>`).join('')}</select><input id="fv" placeholder="Value" value="${esc(T.val)}"><button onclick="T={q:'',col:-1,op:'contains',val:'',sort:-1,dir:1,page:0};renderTable()">Clear</button></div>
+<p class="mut">${rows.length} of ${S.rows.length} rows match. Click a header to sort. Full text is shown; click any cell to edit it (logged as a manual edit). Red cells fail validation.</p>
+<div class="row"><button id="pp">◀</button> Page ${T.page+1} / ${np} <button id="pn">▶</button></div>${tbl(rows.slice(T.page*pg,T.page*pg+pg),true,true)}`;
+const bind=(id,fn)=>{$(id).onchange=fn};$('#q').oninput=e=>{T.q=e.target.value;T.page=0;clearTimeout(window._d);window._d=setTimeout(()=>{renderTable();const q=$('#q');q.focus();q.setSelectionRange(99,99)},250)};
+bind('#fc',e=>{T.col=+e.target.value;renderTable()});bind('#fo',e=>{T.op=e.target.value;renderTable()});bind('#fv',e=>{T.val=e.target.value;T.page=0;renderTable()});
+$('#pp').onclick=()=>{T.page=Math.max(0,T.page-1);renderTable()};$('#pn').onclick=()=>{T.page=Math.min(np-1,T.page+1);renderTable()};
+$('#tb thead').onclick=e=>{const th=e.target.closest('th[data-c]');if(!th)return;const c=+th.dataset.c;T.dir=T.sort===c?-T.dir:1;T.sort=c;renderTable()}}
+function renderQuality(keepList){if(empty(2))return;const I=issues(),mc={};I.missing.forEach(m=>mc[m.c]=(mc[m.c]||0)+1);
+if(keepList&&$('#iss')){$('#cards').innerHTML=cardsH(I);return}
+const attn=[...I.invalid.map(x=>({...x,why:x.why})),...I.missing.map(x=>({...x,why:'missing'}))].slice(0,150);
+$('#p2').innerHTML=`<div class="cards" id="cards">${cardsH(I)}</div>
+<p class="mut">ID column used for conflict checks: <select id="idc"><option value="-1">(none)</option>${S.headers.map((h,i)=>`<option value="${i}"${S.idCol===i?' selected':''}>${esc(h)}</option>`).join('')}</select>. Placeholders such as NA, N/A, null, - and ? count as missing.</p>
+<h2>Cleaning rules</h2><div class="row"><label><input type="checkbox" id="r-trim" checked> Trim whitespace</label><label><input type="checkbox" id="r-std" checked> Standardise missing placeholders</label><label><input type="checkbox" id="r-inv"> Blank invalid values</label><label><input type="checkbox" id="r-dup" checked> Remove exact duplicates</label></div>
+<div class="row"><label>Conflicting IDs <select id="r-conf"><option value="none">leave</option><option value="first">keep first</option><option value="last">keep last</option></select></label><label>Fill missing numbers <select id="r-fill"><option value="none">leave blank</option><option value="median">median</option><option value="mean">mean</option><option value="zero">zero</option></select></label>
+<button onclick="preview()">Preview changes</button><button class="p" onclick="applyRules()">Apply</button><button onclick="if(confirm('Discard all cleaning and manual edits?')){resetRows();PV=null;render()}">Reset to original</button></div><div id="pv"></div>
+<h2>Duplicates and conflicting IDs</h2>${I.dups.length?'<p>Duplicate rows (row → duplicate of): '+I.dups.slice(0,60).map(d=>d.k+' → '+d.of).join(', ')+(I.dups.length>60?' …':'')+'</p>':'<p class="mut">No exact duplicate rows.</p>'}
+${I.conf.length?'<p>Conflicting IDs: '+I.conf.slice(0,40).map(c=>esc(c.id)+' (rows '+c.rows.join(', ')+')').join('; ')+'</p>':'<p class="mut">No conflicting IDs.</p>'}
+<h2>Missing by column</h2><p>${S.headers.map((h,i)=>mc[i]?esc(h)+': <b>'+mc[i]+'</b>':'').filter(Boolean).join(' · ')||'<span class="mut">None.</span>'}</p>
+<h2>Manual fixes (first 150 flagged cells)</h2><div class="row">Reason for manual edits: <input id="reason" value="Manual correction" style="min-width:260px"></div>
+<div class="sc" id="iss"><table><tr><th>Row</th><th>Column</th><th>Issue</th><th>New value</th><th></th></tr>${attn.map((x,j)=>`<tr><td>${x.k}</td><td>${esc(S.headers[x.c])}</td><td>${esc(x.why)}</td><td><input data-j="${j}" value="${esc(x.v)}"></td><td><button data-s="${j}">Save</button></td></tr>`).join('')}</table></div>`;
+$('#idc').onchange=e=>{S.idCol=+e.target.value;render()};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const x=attn[+b.dataset.s],v=document.querySelector(`[data-j="${b.dataset.s}"]`).value;if(editCell(x.k,x.c,v))render()})}
+const cardsH=I=>[[I.missing.length,'missing cells'],[I.invalid.length,'invalid cells'],[I.dups.length,'duplicate rows'],[I.conf.length,'conflicting ID groups']].map(c=>`<div class="card"><b class="${c[0]?'bad':''}">${c[0]}</b><span>${c[1]}</span></div>`).join('');
+const numCols=()=>S.headers.map((h,i)=>i).filter(i=>isNumT(S.types[i]));
+function renderStats(){if(empty(3))return;const nc=numCols();if(!nc.length){$('#p3').innerHTML='<p class="mut">No numeric columns detected.</p>';return}
+const st=nc.map(c=>stats(nums(c))),keys=Object.keys(st.find(Boolean)||{});
+$('#p3').innerHTML=`<p class="mut">Computed on the working copy; results update after every cleaning step or edit. Standard deviation is the population form (divide by n). Missing and non-numeric cells are excluded.</p><div class="sc"><table><tr><th>Measure</th>${nc.map(c=>`<th>${esc(S.headers[c])}</th>`).join('')}</tr>${keys.map(k=>`<tr><td><b>${k}</b></td>${st.map(s=>`<td class="n">${s?esc(fmt(s[k])):'–'}</td>`).join('')}</tr>`).join('')}</table></div>`}
+const cv=(id,h)=>{const c=$(id),w=(c.parentElement.clientWidth-14)||600,d=devicePixelRatio||1;c.width=w*d;c.height=h*d;c.style.height=h+'px';c.style.width=w+'px';const x=c.getContext('2d');x.scale(d,d);return{x,w,h}};
+const cl=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function drawHist(a,F){const{x,w,h}=cv('#hist',250),fg=cl('--fg'),ac=cl('--ac'),bd=cl('--bad'),s=srt(a),mn=s[0],mx=s[s.length-1],span=(mx-mn)||1,nb=Math.min(30,Math.max(5,Math.ceil(Math.log2(a.length))+1)),bins=Array(nb).fill(0);
+a.forEach(v=>bins[Math.min(nb-1,Math.floor((v-mn)/span*nb))]++);const L=40,R=12,T0=10,B=28,pw=w-L-R,ph=h-T0-B,my=Math.max(...bins),X=v=>L+(v-mn)/span*pw;x.font='11px sans-serif';
+bins.forEach((c,i)=>{const lo=mn+span*i/nb,hi=mn+span*(i+1)/nb;x.fillStyle=(hi<=F.lo||lo>=F.hi)?bd:ac;const bh=c/my*ph;x.fillRect(L+pw*i/nb+1,T0+ph-bh,pw/nb-2,bh)});
+x.fillStyle=fg;x.strokeStyle=fg;x.beginPath();x.moveTo(L,T0);x.lineTo(L,T0+ph);x.lineTo(L+pw,T0+ph);x.stroke();x.fillText('0',L-14,T0+ph);x.fillText(my,L-18,T0+8);x.fillText(fmt(mn),L,h-10);x.textAlign='right';x.fillText(fmt(mx),L+pw,h-10);x.textAlign='left';
+x.setLineDash([4,3]);x.strokeStyle=bd;x.fillStyle=bd;[[F.lo,'lower fence'],[F.hi,'upper fence']].forEach(([v,t])=>{if(v>mn&&v<mx){x.beginPath();x.moveTo(X(v),T0);x.lineTo(X(v),T0+ph);x.stroke();x.fillText(t,X(v)+3,T0+10)}});x.setLineDash([])}
+function drawBox(a,F){const{x,w,h}=cv('#box',90),fg=cl('--fg'),ac=cl('--ac'),bd=cl('--bad'),s=srt(a),mn=s[0],mx=s[s.length-1],span=(mx-mn)||1,L=40,R=12,X=v=>L+(v-mn)/span*(w-L-R),y=40,inl=s.filter(v=>v>=F.lo&&v<=F.hi);
+x.strokeStyle=fg;x.fillStyle=ac;x.globalAlpha=.35;x.fillRect(X(F.q1),y-16,X(F.q3)-X(F.q1),32);x.globalAlpha=1;x.strokeRect(X(F.q1),y-16,X(F.q3)-X(F.q1),32);
+x.beginPath();x.moveTo(X(qt(s,.5)),y-16);x.lineTo(X(qt(s,.5)),y+16);x.moveTo(X(inl[0]),y);x.lineTo(X(F.q1),y);x.moveTo(X(F.q3),y);x.lineTo(X(inl[inl.length-1]),y);x.moveTo(X(inl[0]),y-8);x.lineTo(X(inl[0]),y+8);x.moveTo(X(inl[inl.length-1]),y-8);x.lineTo(X(inl[inl.length-1]),y+8);x.stroke();
+x.fillStyle=bd;s.filter(v=>v<F.lo||v>F.hi).forEach(v=>{x.beginPath();x.arc(X(v),y,4,0,7);x.fill()})}
+function renderOut(){if(empty(4))return;const nc=numCols();if(!nc.length){$('#p4').innerHTML='<p class="mut">No numeric columns detected.</p>';return}
+if(!nc.includes(O.col))O.col=nc[0];const c=O.col,a=nums(c);
+let h=`<div class="row">Column <select id="oc">${nc.map(i=>`<option value="${i}"${i===c?' selected':''}>${esc(S.headers[i])}</option>`).join('')}</select></div>`;
+if(a.length<4){$('#p4').innerHTML=h+'<p class="mut">Need at least 4 numeric values.</p>';$('#oc').onchange=e=>{O.col=+e.target.value;renderOut()};return}
+const F=fences(a),keep=a.filter(v=>v>=F.lo&&v<=F.hi),outs=S.rows.filter(r=>{const v=num(r.v[c]);return Number.isFinite(v)&&(v<F.lo||v>F.hi)}),A=stats(a),B=stats(keep),idc=S.idCol>=0?S.idCol:0;
+h+=`<p class="mut">Quartiles use the inclusive method (linear interpolation, as in Excel QUARTILE.INC). Fences are calculated once from all values and applied unchanged to both views.</p>
+<div class="cards">${[['Q1',F.q1],['Q3',F.q3],['IQR',F.iqr],['Lower fence',F.lo],['Upper fence',F.hi],['Outliers',outs.length]].map(c=>`<div class="card"><b>${fmt(c[1])}</b><span>${c[0]}</span></div>`).join('')}</div>
+<div class="sc" style="padding:6px"><canvas id="hist"></canvas></div><div class="sc" style="padding:6px;margin-top:8px"><canvas id="box"></canvas></div>
+<h2>With vs without outliers</h2><div class="sc"><table><tr><th>Measure</th><th>With outliers</th><th>Without outliers</th><th>Change</th></tr>${Object.keys(A).map(k=>`<tr><td><b>${k}</b></td><td class="n">${esc(fmt(A[k]))}</td><td class="n">${B?esc(fmt(B[k])):'–'}</td><td class="n">${B&&typeof A[k]==='number'?esc(fmt(B[k]-A[k])):''}</td></tr>`).join('')}</table></div>
+<h2>Outlier records</h2>${outs.length?'<div class="sc"><table><tr><th>Row</th><th>'+esc(S.headers[idc])+'</th><th>'+esc(S.headers[c])+'</th><th>Side</th></tr>'+outs.map(r=>{const v=num(r.v[c]);return`<tr><td>${r.k}</td><td>${esc(r.v[idc])}</td><td class="n">${esc(r.v[c])}</td><td>${v<F.lo?'below lower fence':'above upper fence'}</td></tr>`}).join('')+'</table></div>':'<p class="mut">No values fall outside the fences.</p>'}`;
+$('#p4').innerHTML=h;$('#oc').onchange=e=>{O.col=+e.target.value;renderOut()};drawHist(a,F);drawBox(a,F)}
+// ---------- export ----------
+async function save(name,data){const d=await claude.use('downloads');if(!d){msg('Downloads are not available in this view; copy the text below instead.');return}try{await d.save({filename:name,data});msg('Saved '+name)}catch(e){if(e.code!=='declined')msg('Save failed: '+(e.message||e.code))}}
+function ensureUnique(){const p=plan({dup:true});if(p.ch.length){S.rows=p.rows;logAdd(p.ch);render()}}
+const cleanCSV=()=>toCSV(S.headers,S.rows.map(r=>r.v)),logCSV=()=>toCSV(['change_id','original_row','column','original_value','new_value','method','reason'],S.log.map(c=>[c.id,c.k,c.col,c.old,c.nw,c.method,c.reason]));
+function renderExport(){if(empty(5))return;const dups=issues().dups.length;
+$('#p5').innerHTML=`<p>${S.rows.length} records in the cleaned set; ${S.log.length} change(s) logged. The original upload (${S.orig.length} rows) is kept untouched in memory and can be re-exported.</p>${dups?`<p class="bad">${dups} exact duplicate row(s) remain. Exporting removes them (keeping the first) and logs each removal.</p>`:''}
+<div class="row"><button class="p" id="e1">Download cleaned CSV</button><button id="e2">Download change log CSV</button><button id="e3">Download original (unchanged)</button></div>
+<h2>Change log</h2>${logTable(S.log.slice(-300))}${S.log.length>300?'<p class="mut">Showing the latest 300; the CSV holds all.</p>':''}
+<details><summary>Copy as text</summary><textarea readonly id="ta"></textarea></details>`;
+$('#ta').value=cleanCSV()+'\r\n\r\n--- CHANGE LOG ---\r\n'+logCSV();
+$('#e1').onclick=()=>{ensureUnique();save('cleaned_'+S.name.replace(/\.csv$/i,'')+'.csv',cleanCSV())};$('#e2').onclick=()=>save('change_log.csv',logCSV());$('#e3').onclick=()=>save('original_'+S.name,toCSV(S.headers,S.orig))}
+function reportText(){const I=issues(),L=['RESOURCE ALLOCATION REPORT','File: '+S.name,'Rows: '+S.orig.length+' original, '+S.rows.length+' current; columns: '+S.headers.length,'','DATA QUALITY','Missing cells: '+I.missing.length+'; invalid cells: '+I.invalid.length+'; duplicate rows: '+I.dups.length+'; conflicting ID groups: '+I.conf.length+'; changes logged: '+S.log.length,'','COLUMNS'];
+S.headers.forEach((h,i)=>{const m=I.missing.filter(x=>x.c===i).length;L.push('- '+h+' ('+S.types[i]+'), missing '+m)});L.push('','NUMERIC SUMMARY (n, total, mean, median, min, max, pop. SD, outliers by 1.5×IQR)');
+numCols().forEach(c=>{const a=nums(c);if(a.length<4)return;const s=stats(a),F=fences(a),o=a.filter(v=>v<F.lo||v>F.hi).length;L.push('- '+S.headers[c]+': '+[s.Count,s.Total,s.Mean,s.Median,s.Min,s.Max,s['Std dev (population)']].map(fmt).join(', ')+'; outliers '+o+' (fences '+fmt(F.lo)+' to '+fmt(F.hi)+')')});return L.join('\n')}
+function renderReport(){if(empty(6))return;$('#p6').innerHTML=`<p class="mut">A plain-text summary of the current state. Re-run after cleaning to refresh it.</p><div class="row"><button id="e4">Download report</button></div><pre style="white-space:pre-wrap;background:var(--card);padding:10px;border-radius:8px;border:1px solid var(--bd)">${esc(reportText())}</pre>`;$('#e4').onclick=()=>save('allocation_report.md',reportText())}
+function render(){renderOverview();renderTable();renderQuality();renderStats();renderOut();renderExport();renderReport()}
+function show(i){document.querySelectorAll('.pn').forEach((p,j)=>p.classList.toggle('on',j===i));document.querySelectorAll('#nav button').forEach((b,j)=>b.classList.toggle('on',j===i));if(i===4&&S)renderOut()}
+$('#nav').innerHTML=TABS.map((t,i)=>`<button>${t}</button>`).join('');document.querySelectorAll('#nav button').forEach((b,i)=>b.onclick=()=>show(i));
+addEventListener('resize',()=>{clearTimeout(window._r);window._r=setTimeout(()=>{if(S&&$('#p4').classList.contains('on'))renderOut()},200)});
+render();show(0);
+</script></body></html>
